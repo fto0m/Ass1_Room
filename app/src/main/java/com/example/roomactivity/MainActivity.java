@@ -1,21 +1,21 @@
 package com.example.roomactivity;
 
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
+import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
-import androidx.room.Room;
 
+import com.android.volley.Request;
+import com.android.volley.RequestQueue;
+import com.android.volley.toolbox.JsonArrayRequest;
+import com.android.volley.toolbox.Volley;
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
 
-import java.io.IOException;
-import java.io.InputStream;
 import java.lang.reflect.Type;
-import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -23,10 +23,10 @@ import java.util.concurrent.Executors;
 public class MainActivity extends AppCompatActivity {
 
     private RecyclerView recyclerView;
-    private StudentAdapter adapter;
+    private UserAdapter adapter;
     private AppDatabase db;
-    private ExecutorService executorService;
-    private Handler handler;
+    private final ExecutorService executorService = Executors.newSingleThreadExecutor();
+    private static final String USERS_URL = "https://jsonplaceholder.typicode.com/users";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -35,58 +35,49 @@ public class MainActivity extends AppCompatActivity {
 
         recyclerView = findViewById(R.id.recyclerView);
         recyclerView.setLayoutManager(new LinearLayoutManager(this));
-        adapter = new StudentAdapter();
+        adapter = new UserAdapter(new ArrayList<>());
         recyclerView.setAdapter(adapter);
 
-        db = Room.databaseBuilder(getApplicationContext(),
-                AppDatabase.class, "student-database").build();
+        db = AppDatabase.getInstance(this);
 
-        executorService = Executors.newSingleThreadExecutor();
-        handler = new Handler(Looper.getMainLooper());
+        // First, load existing data from Room
+        loadFromRoom();
 
-        loadData();
+        // Then, fetch fresh data from API
+        fetchUsersFromApi();
     }
 
-    private void loadData() {
-        executorService.execute(() -> {
-            List<Student> students = db.studentDao().getAllStudents();
+    private void fetchUsersFromApi() {
+        RequestQueue queue = Volley.newRequestQueue(this);
 
-            if (students == null || students.isEmpty()) {
-                // Read from JSON and insert
-                String json = loadJSONFromAsset();
-                if (json != null) {
+        JsonArrayRequest jsonArrayRequest = new JsonArrayRequest(Request.Method.GET, USERS_URL, null,
+                response -> {
                     Gson gson = new Gson();
-                    Type listType = new TypeToken<List<Student>>() {}.getType();
-                    List<Student> studentList = gson.fromJson(json, listType);
-                    if (studentList != null && !studentList.isEmpty()) {
-                        db.studentDao().insertAll(studentList);
-                        students = studentList;
-                    }
-                }
-            }
+                    Type listType = new TypeToken<List<User>>() {}.getType();
+                    List<User> users = gson.fromJson(response.toString(), listType);
 
-            final List<Student> finalStudents = students;
-            handler.post(() -> {
-                if (finalStudents != null) {
-                    adapter.setStudentList(finalStudents);
-                }
-            });
+                    if (users != null) {
+                        saveUsersToRoom(users);
+                    }
+                },
+                error -> Toast.makeText(MainActivity.this, "Error fetching data: " + error.getMessage(), Toast.LENGTH_SHORT).show()
+        );
+
+        queue.add(jsonArrayRequest);
+    }
+
+    private void saveUsersToRoom(List<User> users) {
+        executorService.execute(() -> {
+            db.userDao().insertAll(users);
+            // After saving, reload to UI
+            loadFromRoom();
         });
     }
 
-    private String loadJSONFromAsset() {
-        String json = null;
-        try {
-            InputStream is = getAssets().open("students.json");
-            int size = is.available();
-            byte[] buffer = new byte[size];
-            is.read(buffer);
-            is.close();
-            json = new String(buffer, StandardCharsets.UTF_8);
-        } catch (IOException ex) {
-            ex.printStackTrace();
-            return null;
-        }
-        return json;
+    private void loadFromRoom() {
+        executorService.execute(() -> {
+            List<User> users = db.userDao().getAllUsers();
+            runOnUiThread(() -> adapter.setUsers(users));
+        });
     }
 }
